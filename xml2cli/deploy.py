@@ -5,11 +5,14 @@ from __future__ import annotations
 import re
 import time
 import xml.etree.ElementTree as ET
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Literal
 
 from xml2cli.conversion import convert_cli_to_xml, convert_xml_to_cli
-from xml2cli.xml_parser import parse_rpc
+from xml2cli.replies import MASK, cli_reply, mask_text, rpc_reply
+from xml2cli.xml_parser import local_name, parse_rpc
 
 ContentFormat = Literal["cli", "xml"]
 Transport = Literal["netconf", "cli"]
@@ -121,81 +124,135 @@ def deploy_to_device(
     board: str | None = None,
     yang_tree: Literal["standard", "all"] = "standard",
 ) -> DeployResult:
+    """Collect the same events as the streaming API for existing callers."""
+    details = []
+    for event in deploy_events(
+        content, content_format=content_format, target=target, board=board, yang_tree=yang_tree
+    ):
+        if event["type"] == "step":
+            if target.transport == "netconf":
+                reply = event["output"] or event["status"]
+                detail = f"RPC {event['index']}: {reply}"
+            else:
+                detail = f"命令 {event['index']}: {event['label']} [{event['status']}]\n{event['output']}"
+            details.append(detail.strip())
+        elif event["type"] == "done":
+            success = event["status"] in ("success", "warning")
+            return DeployResult(success, event["message"], tuple(details))
+    raise RuntimeError("执行结果不完整")
+
+
+def deploy_events(
+    content: str,
+    *,
+    content_format: ContentFormat,
+    target: DeviceTarget,
+    board: str | None = None,
+    yang_tree: Literal["standard", "all"] = "standard",
+) -> Iterator[dict]:
+    """Run a batch once, in order. Never retry an unconfirmed write."""
+    started = time.monotonic()
+    netconf = target.transport == "netconf"
+    protocol = "NETCONF" if netconf else "SSH"
+    counts = dict(success=0, warning=0, error=0, unknown=0, skipped=0)
+    items = []
+    status = "success"
+    message = ""
+
+    def safe_error(exc: Exception) -> str:
+        text = str(exc) or type(exc).__name__
+        if target.password:
+            text = text.replace(target.password, MASK)
+        return mask_text(text)
+
     try:
-        payload_format, payload = prepare_deploy_payload(
+        _, payload = prepare_deploy_payload(
             content,
             content_format=content_format,
             transport=target.transport,
             board=board,
             yang_tree=yang_tree,
         )
-    except ValueError as exc:
-        return DeployResult(False, str(exc))
+        if netconf:
+            for doc in split_rpc_documents(payload):
+                operation = rpc_operation_xml(doc)
+                items.append((local_name(ET.fromstring(operation).tag), operation))
+        else:
+            items = [(mask_text(line.strip()), line.strip()) for line in payload.splitlines() if line.strip()]
+        if not items:
+            raise ValueError("没有可执行的命令或 RPC")
+    except (ValueError, KeyError, ET.ParseError, OSError) as exc:
+        yield dict(type="done", status="error", counts=counts, elapsed=0, message=safe_error(exc))
+        return
 
-    if target.transport == "netconf":
-        return _deploy_netconf(payload, target)
-    return _deploy_cli(payload, target)
-
-
-def _deploy_netconf(xml_content: str, target: DeviceTarget) -> DeployResult:
+    yield dict(type="start", total=len(items), protocol=protocol)
+    session = _netconf_session if netconf else _cli_session
+    completed = 0
     try:
-        from ncclient import manager
-        from ncclient.xml_ import to_ele
-    except ImportError:
-        return DeployResult(
-            False,
-            "缺少 NETCONF 依赖，请执行: pip install ncclient paramiko",
-        )
+        _configure_legacy_ssh()
+        with session(target) as execute:
+            yield dict(type="connected", protocol=protocol)
+            for index, (label, command) in enumerate(items, 1):
+                yield dict(type="running", index=index, label=label)
+                try:
+                    outcome, output = execute(command)
+                except Exception as exc:
+                    # A transport error after sending is not evidence of rejection.
+                    outcome, output = "unknown", f"未能确认执行结果：{safe_error(exc)}"
+                counts[outcome] += 1
+                completed = index
+                yield dict(type="step", index=index, label=label, status=outcome, output=output)
+                if outcome in ("error", "unknown"):
+                    status = outcome
+                    message = f"{protocol} 第 {index} 条" + ("执行失败" if status == "error" else "结果未确认")
+                    break
+                if outcome == "warning":
+                    status = "warning"
+    except Exception as exc:
+        status = "error"
+        message = f"{protocol} 会话异常：{safe_error(exc)}"
 
-    rpc_documents = split_rpc_documents(xml_content)
-    if not rpc_documents:
-        return DeployResult(False, "没有可下发的 NETCONF RPC")
-
-    _configure_legacy_ssh()
-    details: list[str] = []
-    try:
-        with manager.connect(
-            host=target.host,
-            port=target.port,
-            username=target.username,
-            password=target.password,
-            hostkey_verify=False,
-            allow_agent=False,
-            look_for_keys=False,
-            timeout=30,
-        ) as session:
-            for index, rpc_xml in enumerate(rpc_documents, start=1):
-                operation_xml = rpc_operation_xml(rpc_xml)
-                response = session.dispatch(to_ele(operation_xml))
-                details.append(f"RPC {index}: {response}")
-    except Exception as exc:  # noqa: BLE001 - surface connection errors to UI
-        return DeployResult(False, f"NETCONF 下发失败: {exc}", tuple(details))
-
-    return DeployResult(
-        True,
-        f"已通过 NETCONF 下发 {len(rpc_documents)} 条 RPC 到 {target.host}:{target.port}",
-        tuple(details),
-    )
+    for index in range(completed + 1, len(items) + 1):
+        counts["skipped"] += 1
+        yield dict(type="step", index=index, label=items[index - 1][0], status="skipped", output="")
+    if not message:
+        message = f"{protocol} 已执行 {completed} 条" + ("，含警告" if status == "warning" else "")
+    yield dict(type="done", status=status, counts=counts, message=message,
+               elapsed=round(time.monotonic() - started, 2))
 
 
-def _deploy_cli(cli_content: str, target: DeviceTarget) -> DeployResult:
-    try:
-        import paramiko
-    except ImportError:
-        return DeployResult(
-            False,
-            "缺少 SSH 依赖，请执行: pip install paramiko",
-        )
+@contextmanager
+def _netconf_session(target: DeviceTarget):
+    from ncclient import manager
+    from ncclient.operations import RaiseMode
+    from ncclient.xml_ import to_ele
 
-    lines = [line.strip() for line in cli_content.splitlines() if line.strip()]
-    if not lines:
-        return DeployResult(False, "没有可下发的 CLI 命令")
+    with manager.connect(
+        host=target.host,
+        port=target.port,
+        username=target.username,
+        password=target.password,
+        hostkey_verify=False,
+        allow_agent=False,
+        look_for_keys=False,
+        timeout=30,
+    ) as session:
+        # Keep the complete rpc-reply even when the device returns rpc-error.
+        session.raise_mode = RaiseMode.NONE
 
-    _configure_legacy_ssh()
+        def execute(operation: str) -> tuple[str, str]:
+            return rpc_reply(str(session.dispatch(to_ele(operation))))
+
+        yield execute
+
+
+@contextmanager
+def _cli_session(target: DeviceTarget):
+    import paramiko
+
     client = paramiko.SSHClient()
     client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     channel = None
-    details: list[str] = []
 
     try:
         client.connect(
@@ -209,60 +266,39 @@ def _deploy_cli(cli_content: str, target: DeviceTarget) -> DeployResult:
         )
         channel = client.invoke_shell(width=200, height=48)
         channel.settimeout(30)
-        _read_until_prompt(channel, timeout=15)
+        if not _has_prompt(_read_until_prompt(channel, timeout=15)):
+            raise TimeoutError("登录后未收到设备提示符，未发送命令")
 
-        for index, line in enumerate(lines, start=1):
-            channel.send(line + "\n")
+        def execute(line: str) -> tuple[str, str]:
+            channel.sendall((line + "\n").encode("utf-8"))
             output = _read_until_prompt(channel, timeout=30)
-            details.append(f"命令 {index}: {line}")
-            if _looks_like_cli_error(output):
-                return DeployResult(
-                    False,
-                    f"CLI 下发失败（第 {index} 条）: {line}",
-                    tuple(details),
-                )
-    except Exception as exc:  # noqa: BLE001 - surface connection errors to UI
-        return DeployResult(False, f"SSH 下发失败: {exc}", tuple(details))
+            return cli_reply(line, output, _has_prompt(output))
+
+        yield execute
     finally:
         if channel is not None:
             channel.close()
         client.close()
 
-    return DeployResult(
-        True,
-        f"已通过 SSH 下发 {len(lines)} 条 CLI 到 {target.host}:{target.port}",
-        tuple(details),
-    )
-
 
 def _read_until_prompt(channel, *, timeout: float) -> str:
-    deadline = time.time() + timeout
-    chunks: list[str] = []
-    while time.time() < deadline:
+    deadline = time.monotonic() + timeout
+    chunks = bytearray()
+    while time.monotonic() < deadline:
         if channel.recv_ready():
-            chunks.append(channel.recv(65535).decode("utf-8", errors="replace"))
-            text = "".join(chunks)
-            if _has_prompt(text):
-                return text
-        time.sleep(0.1)
-    return "".join(chunks)
+            data = channel.recv(65535)
+            if not data:
+                break
+            chunks.extend(data)
+            if _has_prompt(chunks[-512:].decode("utf-8", errors="replace")):
+                break
+        elif channel.closed is True:
+            break
+        else:
+            time.sleep(0.1)
+    return chunks.decode("utf-8", errors="replace")
 
 
 def _has_prompt(text: str) -> bool:
-    stripped = text.rstrip()
-    return bool(
-        stripped.endswith(">") or stripped.endswith("#") or stripped.endswith("$")
-    )
-
-
-def _looks_like_cli_error(output: str) -> bool:
-    lowered = output.lower()
-    markers = (
-        "error",
-        "invalid",
-        "unknown command",
-        "syntax error",
-        "failed",
-        "failure",
-    )
-    return any(marker in lowered for marker in markers)
+    last = text.rstrip().rsplit("\n", 1)[-1].strip()
+    return last.endswith((">", "#", "$")) and "<" not in last

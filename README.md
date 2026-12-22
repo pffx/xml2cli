@@ -80,8 +80,8 @@ the previous ID or move `current` aside for the bundled version, then start it.
 
 In **CLI → XML**, enter one `show` per line and click **转换**. Conversion is offline.
 To send the generated RPCs, verify the endpoint, fill in the device details and
-click **执行查询**. Expand **NETCONF 查询回包** to see the raw replies; these
-may contain sensitive configuration. The output editor keeps the original RPCs.
+click **执行查询**. Replies appear under **执行结果**; the output editor keeps
+the generated RPCs.
 
 ```bash
 xml2cli cli2xml 'show hardware-state component state oper-state' --profile NT-LMNT-A
@@ -96,10 +96,29 @@ xml2cli cli2xml 'show configure service vpls 4093' --profile IHUB-LMNT-A
 - Web/API auto-detection prefers NT for paths shared with LT. For LT, select the board model before conversion and the correct slot before executing. Use a separate batch for each endpoint. A mixed query/write batch or invalid path produces no RPCs.
 - Queries read the bundled `yang_model/` trees directly, without rebuilding configuration schemas or fetching device models. Model availability and vendor namespaces can vary by release. Unknown namespace mappings are reported as conversion errors.
 
+## Execution results
+
+**配置下发** and **执行查询** stream per-command results into the right-hand panel.
+NETCONF shows formatted XML, including `rpc-error`. SSH shows the command and
+device output. CLI success is inferred from the prompt and common error messages,
+not a guarantee that a pending change was committed. If a command fails or its
+outcome is unknown, remaining commands are skipped. Prior changes are not rolled
+back. Check device state before retrying, especially after a connection loss.
+
+Copy, download (`execution.txt`) and clear operate independently of the middle
+editor. Common password, secret and key fields are masked in the results, but
+review device output for other sensitive data before sharing.
+
+`POST /api/deploy/stream` accepts the same body as `/api/deploy` and returns
+newline-delimited JSON events (`start`, `connected`, `running`, `step`, `done`).
+Disable response buffering on reverse proxies. Existing JSON clients can continue
+to use `/api/deploy`. Never resend a deployment to retrieve missing results.
+
 ## Tests
 
 ```bash
 PYTHONPATH=. pytest -v
+node --test tests/results.test.js
 ```
 
 ## Design docs

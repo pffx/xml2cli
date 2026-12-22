@@ -16,9 +16,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const devicePasswordToggle = document.getElementById("device-password-toggle");
   const clearDeviceBtn = document.getElementById("clear-device-btn");
   const deployBtn = document.getElementById("deploy-btn");
-  const deployStatusEl = document.getElementById("deploy-status");
-  const queryResult = document.getElementById("query-result");
-  const queryReply = queryResult.querySelector("pre");
+  const results = new ExecutionResults(copyText, downloadText);
   const pastePanel = document.getElementById("paste-panel");
   const uploadPanel = document.getElementById("upload-panel");
   const dropZone = document.getElementById("drop-zone");
@@ -26,7 +24,6 @@ document.addEventListener("DOMContentLoaded", () => {
 
   let currentMode = "xml2cli";
   let queryOutput = false;
-  let deployRevision = 0;
   let lastDetectedBoard = null;
   const boardMeta = {};
 
@@ -77,20 +74,11 @@ document.addEventListener("DOMContentLoaded", () => {
     errorEl.classList.add("hidden");
   }
 
-  function clearDeployStatus() {
-    deployRevision++;
-    deployStatusEl.textContent = "";
-    deployStatusEl.className = "deploy-status hidden";
-    queryResult.classList.add("hidden");
-    queryResult.open = false;
-    queryReply.textContent = "";
-  }
-
   function setOutput(text, isQuery = false) {
     outputText.value = text;
     queryOutput = isQuery;
     deployBtn.textContent = isQuery ? "执行查询" : "配置下发";
-    clearDeployStatus();
+    results.clear();
   }
 
   function invalidateConversion() {
@@ -98,11 +86,6 @@ document.addEventListener("DOMContentLoaded", () => {
       setOutput("");
       setBoardInfo(null);
     }
-  }
-
-  function showDeployStatus(message, isSuccess) {
-    deployStatusEl.textContent = message;
-    deployStatusEl.className = `deploy-status ${isSuccess ? "success" : "error"}`;
   }
 
   function getSelectedConversionBoard() {
@@ -272,7 +255,7 @@ document.addEventListener("DOMContentLoaded", () => {
     deployBoardSelect.value = "ihub";
     refreshDeployBoardSelect(getActiveInputBoard());
     updateDeployBoardForMode();
-    clearDeployStatus();
+    results.clear();
   }
 
   function clearAllText() {
@@ -404,11 +387,10 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
-  async function copyOutputToClipboard() {
-    if (!outputText.value) {
+  async function copyText(text) {
+    if (!text) {
       return;
     }
-    const text = outputText.value;
     try {
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(text);
@@ -418,20 +400,7 @@ document.addEventListener("DOMContentLoaded", () => {
       // fall through
     }
 
-    outputText.removeAttribute("readonly");
-    outputText.focus();
-    outputText.select();
     let ok = false;
-    try {
-      ok = document.execCommand("copy");
-    } catch {
-      ok = false;
-    }
-    outputText.setAttribute("readonly", "");
-    if (ok) {
-      return;
-    }
-
     const helper = document.createElement("textarea");
     helper.value = text;
     helper.setAttribute("readonly", "");
@@ -464,7 +433,7 @@ document.addEventListener("DOMContentLoaded", () => {
   inputText.addEventListener("input", invalidateConversion);
   yangTreeAll.addEventListener("change", invalidateConversion);
   for (const field of [deviceHost, deviceUser, devicePassword]) {
-    field.addEventListener("input", clearDeployStatus);
+    field.addEventListener("input", () => results.clear());
   }
 
   boardSelect.addEventListener("change", () => {
@@ -487,7 +456,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   deployBoardSelect.addEventListener("change", () => {
-    clearDeployStatus();
+    results.clear();
     updateBoardInfoPortHint();
   });
 
@@ -605,32 +574,32 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   copyBtn.addEventListener("click", () => {
-    copyOutputToClipboard();
+    copyText(outputText.value);
   });
 
   downloadBtn.addEventListener("click", () => {
-    if (!outputText.value) {
-      return;
-    }
     const isXml = currentMode === "cli2xml";
-    const blob = new Blob([outputText.value], {
-      type: isXml ? "application/xml" : "text/plain",
-    });
+    downloadText(outputText.value, isXml ? "output.xml" : "output.cli");
+  });
+
+  function downloadText(text, filename) {
+    if (!text) return;
+    const blob = new Blob([text], { type: filename.endsWith(".xml") ? "application/xml" : "text/plain" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = isXml ? "output.xml" : "output.cli";
+    link.download = filename;
     link.click();
     URL.revokeObjectURL(url);
-  });
+  }
 
   deployBtn.addEventListener("click", async () => {
-    clearDeployStatus();
-    const revision = deployRevision;
+    if (deployBtn.disabled) return;
+    results.clear();
     const content = outputText.value.trim();
     const isQuery = queryOutput;
     if (!content) {
-      showDeployStatus("请先转换查询或配置命令", false);
+      results.fail("请先转换查询或配置命令");
       return;
     }
 
@@ -638,11 +607,11 @@ document.addEventListener("DOMContentLoaded", () => {
     const username = deviceUser.value.trim();
     const port = getDeployPort();
     if (!host) {
-      showDeployStatus("请输入设备地址", false);
+      results.fail("请输入设备地址");
       return;
     }
     if (!username) {
-      showDeployStatus("请输入用户名", false);
+      results.fail("请输入用户名");
       return;
     }
 
@@ -668,34 +637,12 @@ document.addEventListener("DOMContentLoaded", () => {
 
     deployBtn.disabled = true;
     deployBtn.textContent = isQuery ? "查询中..." : "下发中...";
-
+    const editors = document.querySelectorAll(".panel:not(.result-panel)");
+    editors.forEach((panel) => { panel.inert = true; });
     try {
-      const response = await fetch("/api/deploy", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      const data = await response.json();
-      if (revision !== deployRevision) {
-        return;
-      }
-      if (!response.ok) {
-        showDeployStatus(data.detail || (isQuery ? "查询请求失败" : "下发请求失败"), false);
-        return;
-      }
-      if (isQuery && data.details?.length) {
-        queryReply.textContent = data.details.join("\n\n");
-        queryResult.classList.remove("hidden");
-      }
-      showDeployStatus(
-        isQuery && data.success ? `已查询 ${host}:${port}，展开查看回包` : data.message,
-        data.success
-      );
-    } catch (error) {
-      if (revision === deployRevision) {
-        showDeployStatus(`请求失败: ${error.message}`, false);
-      }
+      await results.run(body);
     } finally {
+      editors.forEach((panel) => { panel.inert = false; });
       deployBtn.disabled = false;
       deployBtn.textContent = queryOutput ? "执行查询" : "配置下发";
     }

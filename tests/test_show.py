@@ -45,10 +45,12 @@ def test_hardware_state_via_web_auto():
 
 def test_detect_profile_uses_requested_tree():
     client = TestClient(create_app())
-    result = client.post("/api/detect-profile", json={
-        "content": "show channel-termination-defects", "yang_tree": "all",
-    }).json()
+    # channel-termination-defects also exists on NT in 2703; forwarders is
+    # exclusive to the full LT tree on both supported releases.
+    query = {"content": "show forwarders", "yang_tree": "all"}
+    result = client.post("/api/detect-profile", json=query).json()
     assert result["board"] == "LWLT-C"
+    assert client.post("/api/cli2xml", json=query).json()["board"] == result["board"]
 
 
 @patch("ncclient.manager.connect")

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>xml2cli</title>
-  <link rel="stylesheet" href="/static/style.css?v=20" />
+  <link rel="stylesheet" href="/static/style.css?v=21" />
 </head>
 <body>
   <header class="header">
@@ -132,7 +132,6 @@
             </button>
           </span>
         </label>
-        <button type="button" id="clear-device-btn" class="btn btn-tab clear-device-btn">清除</button>
       </div>
 
       <div class="content-area">
@@ -144,17 +143,40 @@
       <div class="panel-footer">
         <div class="panel-actions">
           <button type="button" id="deploy-btn" class="btn btn-primary">配置下发</button>
+          <button type="button" id="clear-device-btn" class="btn btn-tab">清空设备</button>
         </div>
-        <p id="deploy-status" class="deploy-status hidden"></p>
-        <details id="query-result" class="hidden">
-          <summary>NETCONF 查询回包（可能含敏感配置）</summary>
-          <pre></pre>
-        </details>
+      </div>
+    </section>
+
+    <section class="panel result-panel" aria-labelledby="result-title">
+      <div class="panel-header">
+        <h2 id="result-title">执行结果</h2>
+        <div class="actions">
+          <button type="button" id="copy-results" class="btn btn-primary" disabled>复制</button>
+          <button type="button" id="download-results" class="btn btn-tab" disabled>下载</button>
+        </div>
+      </div>
+      <div class="options-bar result-overview" role="status">
+        <div class="result-state">
+          <strong id="deploy-status" data-state="idle">待执行</strong>
+          <span id="result-target"></span>
+        </div>
+        <span id="result-summary">尚未连接设备</span>
+      </div>
+      <div class="content-area">
+        <div id="result-log" role="log" tabindex="0" aria-label="设备执行回显"
+             data-placeholder="点击「配置下发」或「执行查询」后，在这里查看设备回显。"></div>
+      </div>
+      <div class="panel-footer">
+        <div class="panel-actions">
+          <button type="button" id="clear-results" class="btn btn-tab" disabled>清除</button>
+        </div>
       </div>
     </section>
   </main>
 
-  <script src="/static/app.js?v=24"></script>
+  <script src="/static/results.js?v=1"></script>
+  <script src="/static/app.js?v=25"></script>
   <script src="/static/yang.js?v=1"></script>
 </body>
 </html>

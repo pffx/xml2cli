@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import secrets
@@ -11,7 +12,7 @@ from typing import Any, Literal
 from urllib.error import HTTPError, URLError
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -26,7 +27,7 @@ from xml2cli.conversion import (
     detect_board_from_xml,
     list_boards,
 )
-from xml2cli.deploy import DeviceTarget, deploy_to_device
+from xml2cli.deploy import DeviceTarget, deploy_events, deploy_to_device
 from xml2cli.yang.update import local_version, major_version, update_models
 
 
@@ -66,6 +67,12 @@ class DeployRequest(BaseModel):
     transport: Literal["netconf", "cli"] = "netconf"
     board: str | None = None
     yang_tree: Literal["standard", "all"] = "standard"
+
+    def target(self) -> DeviceTarget:
+        return DeviceTarget(
+            host=self.host.strip(), port=self.port, username=self.username.strip(),
+            password=self.password, transport=self.transport,
+        )
 
 
 class DeployResponse(BaseModel):
@@ -192,17 +199,10 @@ def create_app() -> FastAPI:
 
     @app.post("/api/deploy", response_model=DeployResponse)
     def api_deploy(request: DeployRequest) -> DeployResponse:
-        target = DeviceTarget(
-            host=request.host.strip(),
-            port=request.port,
-            username=request.username.strip(),
-            password=request.password,
-            transport=request.transport,
-        )
         result = deploy_to_device(
             request.content,
             content_format=request.content_format,
-            target=target,
+            target=request.target(),
             board=request.board,
             yang_tree=request.yang_tree,
         )
@@ -210,6 +210,20 @@ def create_app() -> FastAPI:
             success=result.success,
             message=result.message,
             details=list(result.details),
+        )
+
+    @app.post("/api/deploy/stream")
+    def api_deploy_stream(request: DeployRequest) -> StreamingResponse:
+        def events():
+            for event in deploy_events(
+                request.content, content_format=request.content_format,
+                target=request.target(), board=request.board, yang_tree=request.yang_tree,
+            ):
+                yield json.dumps(event, ensure_ascii=False) + "\n"
+
+        return StreamingResponse(
+            events(), media_type="application/x-ndjson",
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
         )
 
     @app.get("/")
