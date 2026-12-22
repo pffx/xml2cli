@@ -100,9 +100,10 @@ def create_app() -> FastAPI:
 
     @app.post("/api/detect-profile", response_model=DetectBoardResponse)
     def api_detect_profile(request: ConvertRequest) -> DetectBoardResponse:
-        board = detect_board_from_xml(request.content)
-        if board is None:
-            board = detect_board_from_cli(request.content)
+        if request.content.lstrip().startswith("<"):
+            board = detect_board_from_xml(request.content)
+        else:
+            board = detect_board_from_cli(request.content, request.yang_tree)
         return DetectBoardResponse(board=board)
 
     @app.post("/api/cli2xml", response_model=Cli2XmlResponse)

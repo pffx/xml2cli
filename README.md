@@ -18,7 +18,7 @@ YANG models live in `yang_model/`. Compiled schemas in `yang_schema/` (build ste
 pip install -e ".[dev]"
 ```
 
-## Build schemas (required before conversion)
+## Build schemas (required for configuration writes and XML → CLI)
 
 ```bash
 PYTHONPATH=. python -m xml2cli build-schemas
@@ -47,6 +47,26 @@ Web UI: **Paste** reads the system clipboard when the browser allows it (HTTPS o
 NETCONF ports follow chassis layout: **831** IHUB, **832** NT, **833–848** LT slots 1–16. CLI SSH uses port **22**.
 
 Legacy profile names still map: `831-ihub` → `IHUB-LMNT-A`, `832-nt` → `NT-LMNT-A`, `833-LT-1` → `LWLT-C` (port 833).
+
+## Lightspan eCLI queries
+
+In **CLI → XML**, enter one `show` per line and click **转换**. Conversion is offline.
+To send the generated RPCs, verify the endpoint, fill in the device details and
+click **执行查询**. Expand **NETCONF 查询回包** to see the raw replies; these
+may contain sensitive configuration. The output editor keeps the original RPCs.
+
+```bash
+xml2cli cli2xml 'show hardware-state component state oper-state' --profile NT-LMNT-A
+xml2cli cli2xml 'show running-config system hostname' --profile NT-LMNT-A
+xml2cli cli2xml 'show xpongemtcont-state gemports gemport' --profile LWLT-C
+xml2cli cli2xml 'show state port 1/2/1 oper-state' --profile IHUB-LMNT-A
+xml2cli cli2xml 'show configure service vpls 4093' --profile IHUB-LMNT-A
+```
+
+- `show <path>` uses `<get>` for state and `<get-config>` from `running` for configuration. `show running-config` reads the entire running datastore; an optional path restricts it to a configuration subtree.
+- List keys are positional. `show hardware-state component Chassis state oper-state` selects one component. Omit `Chassis` to request all components with their names. Quote keys with spaces or names that match a child node, e.g. `component "state"`.
+- Web/API auto-detection prefers NT for paths shared with LT. For LT, select the board model before conversion and the correct slot before executing. Use a separate batch for each endpoint. A mixed query/write batch or invalid path produces no RPCs.
+- Queries read the bundled `yang_model/` trees directly, without rebuilding configuration schemas or fetching device models. Model availability and vendor namespaces can vary by release. Unknown namespace mappings are reported as conversion errors.
 
 ## Tests
 

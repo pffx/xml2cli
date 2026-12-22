@@ -17,12 +17,16 @@ document.addEventListener("DOMContentLoaded", () => {
   const clearDeviceBtn = document.getElementById("clear-device-btn");
   const deployBtn = document.getElementById("deploy-btn");
   const deployStatusEl = document.getElementById("deploy-status");
+  const queryResult = document.getElementById("query-result");
+  const queryReply = queryResult.querySelector("pre");
   const pastePanel = document.getElementById("paste-panel");
   const uploadPanel = document.getElementById("upload-panel");
   const dropZone = document.getElementById("drop-zone");
   const fileInput = document.getElementById("file-input");
 
   let currentMode = "xml2cli";
+  let queryOutput = false;
+  let deployRevision = 0;
   let lastDetectedBoard = null;
   const boardMeta = {};
 
@@ -74,8 +78,26 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function clearDeployStatus() {
+    deployRevision++;
     deployStatusEl.textContent = "";
     deployStatusEl.className = "deploy-status hidden";
+    queryResult.classList.add("hidden");
+    queryResult.open = false;
+    queryReply.textContent = "";
+  }
+
+  function setOutput(text, isQuery = false) {
+    outputText.value = text;
+    queryOutput = isQuery;
+    deployBtn.textContent = isQuery ? "执行查询" : "配置下发";
+    clearDeployStatus();
+  }
+
+  function invalidateConversion() {
+    if (outputText.value) {
+      setOutput("");
+      setBoardInfo(null);
+    }
   }
 
   function showDeployStatus(message, isSuccess) {
@@ -227,13 +249,13 @@ document.addEventListener("DOMContentLoaded", () => {
       refreshDeployBoardSelect(getActiveInputBoard());
       return;
     }
+    syncDeployBoardFromConversionBoard(board);
     const treeLabel = yangTree === "all" ? "（完整树）" : "";
     const slot = getDeploySlot();
     const portHint =
       currentMode === "cli2xml" ? ` · NETCONF ${slot.port}` : " · SSH 22";
     boardInfoEl.textContent = `板卡: ${board}${treeLabel}${portHint}`;
     boardInfoEl.classList.remove("hidden");
-    syncDeployBoardFromConversionBoard(board);
   }
 
   function clearDeviceFields() {
@@ -255,12 +277,11 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function clearAllText() {
     inputText.value = "";
-    outputText.value = "";
+    setOutput("");
     if (fileInput) {
       fileInput.value = "";
     }
     clearError();
-    clearDeployStatus();
     setBoardInfo(null);
     lastDetectedBoard = null;
     inputText.focus();
@@ -306,6 +327,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const data = await response.json();
       populateBoardSelect(data.boards || []);
       refreshDeployBoardSelect(getActiveInputBoard());
+      updateBoardInfoPortHint();
     } catch {
       // Board list is optional; auto-detect still works.
     }
@@ -364,6 +386,7 @@ document.addEventListener("DOMContentLoaded", () => {
       try {
         const text = await navigator.clipboard.readText();
         inputText.value = text;
+        invalidateConversion();
         clearError();
         return;
       } catch {
@@ -438,7 +461,14 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   });
 
+  inputText.addEventListener("input", invalidateConversion);
+  yangTreeAll.addEventListener("change", invalidateConversion);
+  for (const field of [deviceHost, deviceUser, devicePassword]) {
+    field.addEventListener("input", clearDeployStatus);
+  }
+
   boardSelect.addEventListener("change", () => {
+    invalidateConversion();
     refreshDeployBoardSelect(boardSelect.value.trim() || lastDetectedBoard);
     updateBoardInfoPortHint();
   });
@@ -446,11 +476,13 @@ document.addEventListener("DOMContentLoaded", () => {
   document.querySelectorAll('input[name="mode"]').forEach((radio) => {
     radio.addEventListener("change", () => {
       currentMode = getMode();
+      setOutput("");
+      setBoardInfo(null);
       updateDeployBoardForMode();
       inputText.placeholder =
         currentMode === "xml2cli"
           ? "粘贴 NETCONF XML..."
-          : "粘贴 CLI 命令（每行一条）...";
+          : "每行一条 CLI，查询示例：show hardware-state component state oper-state";
     });
   });
 
@@ -497,6 +529,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const reader = new FileReader();
     reader.onload = () => {
       inputText.value = reader.result;
+      invalidateConversion();
       switchTab("paste");
     };
     reader.readAsText(file);
@@ -504,14 +537,16 @@ document.addEventListener("DOMContentLoaded", () => {
 
   convertBtn.addEventListener("click", async () => {
     clearError();
-    clearDeployStatus();
+    setOutput("");
     const content = inputText.value.trim();
     if (!content) {
       showError("请输入或上传内容");
       return;
     }
 
-    const endpoint = currentMode === "xml2cli" ? "/api/xml2cli" : "/api/cli2xml";
+    const mode = currentMode;
+    const endpoint = mode === "xml2cli" ? "/api/xml2cli" : "/api/cli2xml";
+    const board = boardSelect.value;
     const yangTree = yangTreeAll.checked ? "all" : "standard";
 
     try {
@@ -522,6 +557,10 @@ document.addEventListener("DOMContentLoaded", () => {
       });
 
       const data = await response.json();
+      if (mode !== currentMode || content !== inputText.value.trim() ||
+          board !== boardSelect.value || (yangTree === "all") !== yangTreeAll.checked) {
+        return;
+      }
       if (!response.ok) {
         showError(data.detail || "转换失败");
         setBoardInfo(null);
@@ -534,7 +573,6 @@ document.addEventListener("DOMContentLoaded", () => {
           (currentMode === "cli2xml" && data.xml);
         if (!hasOutput) {
           showError(data.errors.join("; "));
-          outputText.value = "";
           setBoardInfo(null);
           return;
         }
@@ -546,13 +584,14 @@ document.addEventListener("DOMContentLoaded", () => {
         !(data.errors && data.errors.length > 0)
       ) {
         showError("未生成 CLI 输出");
-        outputText.value = "";
         setBoardInfo(data.board, yangTree);
         return;
       }
 
-      outputText.value =
-        currentMode === "xml2cli" ? (data.cli || []).join("\n") : data.xml || "";
+      setOutput(
+        mode === "xml2cli" ? (data.cli || []).join("\n") : data.xml || "",
+        mode === "cli2xml" && /^show\s/.test(content)
+      );
       setBoardInfo(data.board, yangTree);
     } catch (error) {
       showError(`请求失败: ${error.message}`);
@@ -587,9 +626,11 @@ document.addEventListener("DOMContentLoaded", () => {
 
   deployBtn.addEventListener("click", async () => {
     clearDeployStatus();
+    const revision = deployRevision;
     const content = outputText.value.trim();
+    const isQuery = queryOutput;
     if (!content) {
-      showDeployStatus("请先生成或粘贴要下发的配置", false);
+      showDeployStatus("请先转换查询或配置命令", false);
       return;
     }
 
@@ -626,7 +667,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     deployBtn.disabled = true;
-    deployBtn.textContent = "下发中...";
+    deployBtn.textContent = isQuery ? "查询中..." : "下发中...";
 
     try {
       const response = await fetch("/api/deploy", {
@@ -635,16 +676,28 @@ document.addEventListener("DOMContentLoaded", () => {
         body: JSON.stringify(body),
       });
       const data = await response.json();
-      if (!response.ok) {
-        showDeployStatus(data.detail || "下发请求失败", false);
+      if (revision !== deployRevision) {
         return;
       }
-      showDeployStatus(data.message, data.success);
+      if (!response.ok) {
+        showDeployStatus(data.detail || (isQuery ? "查询请求失败" : "下发请求失败"), false);
+        return;
+      }
+      if (isQuery && data.details?.length) {
+        queryReply.textContent = data.details.join("\n\n");
+        queryResult.classList.remove("hidden");
+      }
+      showDeployStatus(
+        isQuery && data.success ? `已查询 ${host}:${port}，展开查看回包` : data.message,
+        data.success
+      );
     } catch (error) {
-      showDeployStatus(`请求失败: ${error.message}`, false);
+      if (revision === deployRevision) {
+        showDeployStatus(`请求失败: ${error.message}`, false);
+      }
     } finally {
       deployBtn.disabled = false;
-      deployBtn.textContent = "配置下发";
+      deployBtn.textContent = queryOutput ? "执行查询" : "配置下发";
     }
   });
 

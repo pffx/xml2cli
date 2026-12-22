@@ -18,12 +18,14 @@ from xml2cli.families.base import Family
 from xml2cli.families.ihub import IhubFamily
 from xml2cli.families.lt import LtFamily
 from xml2cli.families.nt import NtFamily
+from xml2cli.show import resolve_show, show_rpc
 from xml2cli.xml_parser import (
     RpcDocument,
     child_elements,
     local_name,
     parse_rpc,
 )
+from xml2cli.yang.read_schema import read_tree
 from xml2cli.yang.schema import BoardSchema
 from xml2cli.yang.schema_store import load_schema
 
@@ -95,10 +97,37 @@ def detect_board_from_xml(xml_content: str) -> Optional[str]:
     return None
 
 
-def detect_board_from_cli(cli_content: str) -> Optional[str]:
+def _detect_show_board(lines: list[str], mode: YangTreeMode) -> str:
+    # NT is the default Lightspan prompt. Try the entire path, since LT can
+    # augment an otherwise identical NT path (e.g. interfaces-state).
+    fallback = _DEFAULT_BOARD_BY_FAMILY[FAMILY_NT]
+    best = -1
+    for family in (FAMILY_NT, FAMILY_LT, FAMILY_IHUB):
+        board = _DEFAULT_BOARD_BY_FAMILY[family]
+        tree = read_tree(board, mode)
+        matches = 0
+        for line in lines:
+            try:
+                resolve_show(line, tree)
+            except ValueError:
+                continue
+            matches += 1
+        if matches == len(lines):
+            return board
+        if matches > best:
+            best, fallback = matches, board
+    # Use the closest tree to provide per-line diagnostics, never a partial RPC.
+    return fallback
+
+
+def detect_board_from_cli(
+    cli_content: str, yang_tree: YangTreeMode = "standard"
+) -> Optional[str]:
     lines = [line.strip() for line in cli_content.splitlines() if line.strip()]
     if not lines:
         return None
+    if any(line.split()[0] == "show" for line in lines):
+        return _detect_show_board(lines, yang_tree)
     boards = {_detect_board_from_cli_line(line) for line in lines}
     boards.discard(None)
     if len(boards) == 1:
@@ -162,19 +191,25 @@ def convert_xml_to_cli(
             return results, []
         return [], [f"Unsupported RPC type '{rpc.rpc_type}' for board {board_id}"]
 
-    if rpc.rpc_type != "edit-config":
-        return [], [f"Unsupported RPC type '{rpc.rpc_type}' for board {board_id}"]
-
-    config_parent = _find_child(rpc.payload, "config")
-    if config_parent is None:
-        return [], ["Missing <config> in edit-config RPC"]
-
-    results: list[str] = []
-    for child in child_elements(config_parent):
-        root_name = local_name(child.tag)
+    if rpc.rpc_type == "config-document":
+        root_elem = rpc.payload
+        root_name = local_name(root_elem.tag)
         if root_name not in schema.roots:
-            continue
-        results.extend(family.xml_to_cli_lines(child, schema, []))
+            return [], [f"Unknown config root '{root_name}' for board {board_id}"]
+        results = family.xml_to_cli_lines(root_elem, schema, [])
+    elif rpc.rpc_type == "edit-config":
+        config_parent = _find_child(rpc.payload, "config")
+        if config_parent is None:
+            return [], ["Missing <config> in edit-config RPC"]
+
+        results = []
+        for child in child_elements(config_parent):
+            root_name = local_name(child.tag)
+            if root_name not in schema.roots:
+                continue
+            results.extend(family.xml_to_cli_lines(child, schema, []))
+    else:
+        return [], [f"Unsupported RPC type '{rpc.rpc_type}' for board {board_id}"]
 
     if not results:
         return [], ["未生成 CLI 行；请确认板卡/YANG 树是否匹配，或 XML 路径是否在 schema 中"]
@@ -186,14 +221,25 @@ def convert_cli_to_xml(
     board_id: str,
     yang_tree: YangTreeMode = "standard",
 ) -> tuple[str, list[str]]:
-    family = get_family(board_id, yang_tree=yang_tree)
-    schema = load_board_schema(board_id, yang_tree=yang_tree)
     lines = [line.strip() for line in cli_content.splitlines() if line.strip()]
     if not lines:
         return "", ["No CLI content provided"]
 
     xml_parts: list[str] = []
     errors: list[str] = []
+    if any(line.split()[0] == "show" for line in lines):
+        tree = read_tree(board_id, yang_tree)
+        for index, line in enumerate(lines, start=1):
+            try:
+                xml_parts.append(show_rpc(line, tree, index))
+            except ValueError as exc:
+                errors.append(f"第 {index} 行：{exc}")
+        if errors:
+            return "", errors
+        return _join_rpc_documents(xml_parts), []
+
+    family = get_family(board_id, yang_tree=yang_tree)
+    schema = load_board_schema(board_id, yang_tree=yang_tree)
     config_batch: list[ET.Element] = []
 
     for index, line in enumerate(lines, start=1):
@@ -239,7 +285,7 @@ def convert_cli_to_xml_auto(
     cli_content: str,
     yang_tree: YangTreeMode = "standard",
 ) -> tuple[str, list[str], Optional[str]]:
-    board_id = detect_board_from_cli(cli_content)
+    board_id = detect_board_from_cli(cli_content, yang_tree)
     if board_id is None:
         return "", ["无法自动识别板卡类型"], None
     xml_output, errors = convert_cli_to_xml(cli_content, board_id, yang_tree=yang_tree)

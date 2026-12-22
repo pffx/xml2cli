@@ -68,6 +68,9 @@ _RPC_OPERATIONS = frozenset(
     }
 )
 
+# SR OS IHUB: bare <configure> from get-config / saved configs (no RPC wrapper).
+_BARE_CONFIG_ROOTS = frozenset({"configure"})
+
 
 def parse_rpc(xml_content: str) -> RpcDocument:
     sanitized = sanitize_netconf_xml(xml_content)
@@ -85,8 +88,21 @@ def parse_rpc(xml_content: str) -> RpcDocument:
     if root_name in _RPC_OPERATIONS:
         return RpcDocument(root_name, root, root)
 
+    if root_name in _BARE_CONFIG_ROOTS:
+        return RpcDocument("config-document", root, root)
+
+    if root_name == "data":
+        data_children = child_elements(root)
+        if len(data_children) == 1:
+            only = data_children[0]
+            if local_name(only.tag) in _BARE_CONFIG_ROOTS:
+                return RpcDocument("config-document", root, only)
+
     if root_name != "rpc":
-        raise ValueError("Expected root element <rpc> or an RPC operation such as <edit-config>")
+        raise ValueError(
+            "Expected root element <rpc>, an RPC operation such as <edit-config>, "
+            "or a config root such as <configure>"
+        )
 
     for child in root:
         name = local_name(child.tag)

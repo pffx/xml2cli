@@ -174,7 +174,14 @@ class IhubFamily(Family):
                     skip_names=set(child_schema.keys),
                 )
             elif child_schema.kind in STRUCTURE_KINDS:
-                self._emit_element(child, child_schema, [*prefix, name], lines)
+                if list(child):
+                    self._emit_element(child, child_schema, [*prefix, name], lines)
+                elif (child.text or "").strip():
+                    lines.append(
+                        " ".join([*prefix, name, (child.text or "").strip()])
+                    )
+                elif child_schema.kind in {"presence-container", "container"} or not child_schema.children:
+                    lines.append(" ".join([*prefix, name]))
             elif (child.text or "").strip():
                 lines.append(" ".join([*prefix, name, (child.text or "").strip()]))
 

@@ -260,6 +260,21 @@ textarea {
   color: #b00020;
 }
 
+#query-result summary {
+  cursor: pointer;
+  color: #486581;
+  font-size: 0.9rem;
+}
+
+#query-result pre {
+  max-height: 24rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 0.75rem;
+  background: #f0f4f8;
+}
+
 .output-title {
   display: flex;
   flex-direction: column;

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>xml2cli</title>
-  <link rel="stylesheet" href="/static/style.css?v=18" />
+  <link rel="stylesheet" href="/static/style.css?v=19" />
 </head>
 <body>
   <header class="header">
@@ -124,10 +124,14 @@
           <button type="button" id="deploy-btn" class="btn btn-primary">配置下发</button>
         </div>
         <p id="deploy-status" class="deploy-status hidden"></p>
+        <details id="query-result" class="hidden">
+          <summary>NETCONF 查询回包（可能含敏感配置）</summary>
+          <pre></pre>
+        </details>
       </div>
     </section>
   </main>
 
-  <script src="/static/app.js?v=23"></script>
+  <script src="/static/app.js?v=24"></script>
 </body>
 </html>

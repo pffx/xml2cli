@@ -44,6 +44,43 @@ def parse_tree_file(path: Path, mode: TreeMode) -> list[TreeModule]:
     return parse_tree_text(path.read_text(encoding="utf-8"), mode=mode)
 
 
+def parse_data_file(path: Path, mode: TreeMode) -> list[TreeModule]:
+    """Keep data nodes and module names, including modules that only augment others."""
+    modules: list[TreeModule] = []
+    skip_depth = None
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        if not raw.strip():
+            continue
+        body = raw.lstrip(" |")
+        depth = len(raw) - len(body)
+        if match := _MODULE_RE.match(body):
+            modules.append(TreeModule(match["name"]))
+            skip_depth = None
+            continue
+        # Long if-feature expressions can wrap to column zero in vendor trees.
+        if not body.startswith(("+--", "x--", "augment ", "notifications:", "rpcs:")):
+            continue
+        if skip_depth is not None and depth > skip_depth:
+            continue
+        skip_depth = None
+        if not body.startswith(("+--rw", "+--ro", "+--:", "x--rw", "x--ro", "x--:")):
+            # Also exclude standalone "augment /...:" blocks: pyang already
+            # includes their data under the augmented root when available.
+            skip_depth = depth
+            continue
+        if body.startswith("x--"):
+            if mode == "standard":
+                skip_depth = depth
+                continue
+            body = "+" + body[1:]
+        line = _parse_tree_line(body, mode)
+        if modules and line:
+            # Pipes occupy a column just like spaces, including for last siblings.
+            line.indent = depth
+            modules[-1].lines.append(line)
+    return modules
+
+
 def parse_tree_text(text: str, mode: TreeMode) -> list[TreeModule]:
     modules: list[TreeModule] = []
     current: TreeModule | None = None

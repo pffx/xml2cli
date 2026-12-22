@@ -34,6 +34,22 @@ def test_convert_user_pon_xml_to_cli():
     assert any("port-layer-if PORT1_2:xgs" in line for line in cli_lines)
 
 
+def test_parse_bare_configure_without_rpc_wrapper():
+    xml = """
+    <configure xmlns="urn:nokia.com:sros:ns:yang:sr:conf">
+      <card>
+        <slot-number>1</slot-number>
+        <admin-state>enable</admin-state>
+      </card>
+    </configure>
+    """
+    rpc = parse_rpc(xml)
+    assert rpc.rpc_type == "config-document"
+    cli_lines, errors = convert_xml_to_cli(xml, "IHUB-LMNT-A")
+    assert errors == []
+    assert any("configure card 1 admin-state enable" in line for line in cli_lines)
+
+
 def test_parse_bare_edit_config_without_rpc_wrapper():
     xml = """
     <edit-config>
