@@ -4,12 +4,34 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>xml2cli</title>
-  <link rel="stylesheet" href="/static/style.css?v=19" />
+  <link rel="stylesheet" href="/static/style.css?v=20" />
 </head>
 <body>
   <header class="header">
     <h1>xml2cli</h1>
+    <div class="yang-tools">
+      <span id="yang-status" role="status" aria-live="polite"></span>
+      <span class="yang-label">当前 YANG 版本：<strong id="yang-version">—</strong></span>
+      <button type="button" class="btn btn-secondary" id="yang-update" disabled>
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7" />
+        </svg>
+        <span>更新模型</span>
+      </button>
+    </div>
   </header>
+
+  <dialog id="yang-auth" aria-labelledby="yang-auth-label">
+    <form method="dialog">
+      <label id="yang-auth-label" for="yang-token">模型更新令牌</label>
+      <input type="password" id="yang-token" autocomplete="off" required />
+      <div class="actions">
+        <button type="button" class="btn btn-tab" id="yang-cancel">取消</button>
+        <button type="submit" class="btn btn-primary" value="update">更新模型</button>
+      </div>
+    </form>
+  </dialog>
 
   <main class="layout">
     <section class="panel">
@@ -133,5 +155,6 @@
   </main>
 
   <script src="/static/app.js?v=24"></script>
+  <script src="/static/yang.js?v=1"></script>
 </body>
 </html>

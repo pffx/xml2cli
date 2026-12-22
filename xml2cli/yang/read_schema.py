@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from functools import lru_cache
 
-from xml2cli.board_registry import FAMILY_IHUB, get_board
+from xml2cli.board_registry import FAMILY_IHUB, BoardInfo, get_board
 from xml2cli.profiles.sr_os import SR_CONF_NS
 from xml2cli.yang.tree_parser import TreeMode, TreeModule, parse_data_file
 
@@ -18,7 +18,7 @@ class ReadNode:
     children: dict[str, ReadNode] = field(default_factory=dict)
 
 
-# The combined SR OS tree has only one "module: action-rpc" header.
+# Resolve by root name for both combined and per-module SR OS trees.
 _IHUB_MODULES = {
     "configure": "sr-conf",
     "state": "sr-state",
@@ -146,9 +146,13 @@ def _augment_module(prefix: str, modules: set[str]) -> str:
     return _PREFIX_MODULES.get(prefix, "")
 
 
-@lru_cache(maxsize=12)
 def read_tree(board_id: str, mode: TreeMode = "standard") -> ReadNode:
-    board = get_board(board_id)
+    return _read_tree(get_board(board_id), mode)
+
+
+@lru_cache(maxsize=12)
+def _read_tree(board: BoardInfo, mode: TreeMode) -> ReadNode:
+    # BoardInfo includes the snapshot path, so a new release cannot reuse stale nodes.
     path = board.tree_all_path if mode == "all" and board.tree_all_path else board.tree_path
     modules = parse_data_file(path, mode)
     names = {module.name for module in modules}
@@ -164,7 +168,7 @@ def _add_module(root: ReadNode, module: TreeModule, names: set[str], ihub: bool)
         while stack[-1][0] >= line.indent:
             stack.pop()
         parent = stack[-1][1]
-        if parent is root and line.indent != 2:
+        if parent is root and line.indent != module.root_indent:
             continue
         if line.is_choice or line.is_case:
             # Choice/case are schema-only: their children go directly on the parent.

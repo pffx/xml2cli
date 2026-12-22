@@ -13,7 +13,9 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 1rem 1.5rem;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  padding: 0.9rem 1.5rem;
   background: #102a43;
   color: #fff;
 }
@@ -21,6 +23,68 @@ body {
 .header h1 {
   margin: 0;
   font-size: 1.25rem;
+}
+
+.yang-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  margin-left: auto;
+  gap: 0.5rem 1rem;
+  font-size: 0.875rem;
+  color: #d9e2ec;
+}
+
+.yang-label {
+  white-space: nowrap;
+}
+
+#yang-version {
+  color: white;
+  font-variant-numeric: tabular-nums;
+}
+
+#yang-status:empty {
+  display: none;
+}
+
+#yang-status[data-status="error"] {
+  color: #ffcebb;
+  overflow-wrap: anywhere;
+}
+
+#yang-update {
+  gap: 0.4rem;
+  height: 2.125rem;
+  padding: 0 0.85rem;
+}
+
+#yang-update:disabled {
+  cursor: wait;
+  opacity: 0.75;
+}
+
+#yang-auth {
+  border: 0;
+  border-radius: 8px;
+  padding: 1.25rem;
+  color: #243b53;
+}
+
+#yang-auth::backdrop {
+  background: #102a4366;
+}
+
+#yang-auth form {
+  display: grid;
+  gap: 0.8rem;
+}
+
+#yang-token {
+  padding: 0.5rem;
+  border: 1px solid #bcccdc;
+  border-radius: 4px;
 }
 
 .layout {

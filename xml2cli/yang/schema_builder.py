@@ -6,7 +6,6 @@ from xml2cli.board_registry import BoardInfo, get_board
 from xml2cli.yang.schema import BoardSchema, SchemaNode
 from xml2cli.yang.tree_parser import TreeLine, TreeMode, TreeModule, parse_tree_file
 
-MODULE_LEVEL_INDENT = 2
 IHUB_CONFIGURE_ROOT = "configure"
 IHUB_ACTION_RPC_MODULE = "action-rpc"
 
@@ -48,7 +47,7 @@ def _tree_path_for_mode(board: BoardInfo, mode: TreeMode):
 
 
 def _module_level_config_lines(module: TreeModule) -> list[TreeLine]:
-    module_level = [line for line in module.lines if line.indent == MODULE_LEVEL_INDENT]
+    module_level = [line for line in module.lines if line.indent == module.root_indent]
     config_lines = [line for line in module_level if line.is_config]
     if not config_lines:
         return []

@@ -6,18 +6,16 @@ import json
 from pathlib import Path
 from typing import Any
 
-from xml2cli.board_registry import PROJECT_ROOT, get_board
+from xml2cli.board_registry import active_root, get_board
 from xml2cli.yang.schema import BoardSchema, SchemaNode
 from xml2cli.yang.tree_parser import TreeMode
-
-SCHEMA_ROOT = PROJECT_ROOT / "yang_schema"
 
 
 def schema_path(board_id: str, family: str | None = None, mode: TreeMode = "standard") -> Path:
     if family is None:
         family = get_board(board_id).family
     suffix = ".all.json" if mode == "all" else ".json"
-    return SCHEMA_ROOT / family / f"{board_id}{suffix}"
+    return active_root() / "yang_schema" / family / f"{board_id}{suffix}"
 
 
 def save_schema(schema: BoardSchema, path: Path | None = None, mode: TreeMode = "standard") -> Path:

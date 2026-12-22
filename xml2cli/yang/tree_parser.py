@@ -38,6 +38,17 @@ class TreeLine:
 class TreeModule:
     name: str
     lines: list[TreeLine] = field(default_factory=list)
+    root_indent: int | None = None
+
+    def observe_indent(self, raw: str) -> None:
+        """Use the module's own margin (two spaces on 2609, three on 2703 iHub)."""
+        if self.root_indent is not None:
+            return
+        body = raw.lstrip(" ")
+        # Observe section headings and disabled nodes before filtering. Their
+        # children must never become roots in an augment-only or RPC module.
+        if body.startswith(("+--", "x--", "augment ", "notifications:", "rpcs:")):
+            self.root_indent = len(raw) - len(body)
 
 
 def parse_tree_file(path: Path, mode: TreeMode) -> list[TreeModule]:
@@ -57,6 +68,8 @@ def parse_data_file(path: Path, mode: TreeMode) -> list[TreeModule]:
             modules.append(TreeModule(match["name"]))
             skip_depth = None
             continue
+        if modules:
+            modules[-1].observe_indent(raw)
         # Long if-feature expressions can wrap to column zero in vendor trees.
         if not body.startswith(("+--", "x--", "augment ", "notifications:", "rpcs:")):
             continue
@@ -99,6 +112,7 @@ def parse_tree_text(text: str, mode: TreeMode) -> list[TreeModule]:
         if current is None:
             continue
 
+        current.observe_indent(line)
         node = _parse_tree_line(line, mode=mode)
         if node is not None:
             current.lines.append(node)

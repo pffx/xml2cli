@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+import logging
+import os
+import secrets
 from pathlib import Path
+from threading import Lock
 from typing import Any, Literal
+from urllib.error import HTTPError, URLError
 
-from fastapi import FastAPI
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from xml2cli.board_registry import active_root, use_root
 from xml2cli.conversion import (
     board_info_dict,
     convert_cli_to_xml,
@@ -21,6 +27,7 @@ from xml2cli.conversion import (
     list_boards,
 )
 from xml2cli.deploy import DeviceTarget, deploy_to_device
+from xml2cli.yang.update import local_version, major_version, update_models
 
 
 class ConvertRequest(BaseModel):
@@ -67,9 +74,71 @@ class DeployResponse(BaseModel):
     details: list[str] = Field(default_factory=list)
 
 
+async def _pin_models(request: Request):
+    # Status polling must see a just-published release, even if the request
+    # started while the update worker was still running.
+    if request.url.path.startswith("/api/yang/"):
+        yield
+        return
+    with use_root(active_root()):
+        yield
+
+
+def _authorize_update(request: Request) -> None:
+    # A custom header prevents cross-origin form submissions. Never take a
+    # download URL, filesystem path or device credentials from the browser.
+    if request.headers.get("X-Yang-Update") != "1":
+        raise HTTPException(403, "请通过工具页面更新模型")
+    token = os.getenv("XML2CLI_YANG_UPDATE_TOKEN")
+    if token:
+        supplied = request.headers.get("Authorization", "")
+        if not secrets.compare_digest(supplied.encode(), f"Bearer {token}".encode()):
+            raise HTTPException(403 if supplied else 401, "请输入正确的模型更新令牌")
+    elif not request.client or request.client.host not in {"127.0.0.1", "::1"}:
+        raise HTTPException(403, "仅限本机更新；远程更新请先在服务端配置 XML2CLI_YANG_UPDATE_TOKEN")
+
+
 def create_app() -> FastAPI:
-    app = FastAPI(title="xml2cli", version="0.2.0")
+    app = FastAPI(title="xml2cli", version="0.2.0", dependencies=[Depends(_pin_models)])
     web_dir = Path(__file__).resolve().parent.parent / "web"
+    update_lock = Lock()
+    state = {"status": "idle", "message": ""}
+
+    def run_update():
+        try:
+            message = update_models(lambda text: state.update(message=text))
+            state.update(status="success", message=message)
+        except HTTPError as exc:
+            state.update(status="error", message=f"模型服务器返回 HTTP {exc.code}，请检查内网连接")
+        except (URLError, TimeoutError, ConnectionError):
+            state.update(status="error", message="无法连接模型服务器，请检查服务端内网或 VPN")
+        except ValueError as exc:
+            state.update(status="error", message=str(exc))
+        except Exception:
+            logging.getLogger(__name__).exception("YANG update failed")
+            state.update(status="error", message="更新失败，原模型已保留，请检查服务日志")
+        finally:
+            update_lock.release()
+
+    @app.get("/api/yang/version")
+    def yang_version(response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        progress = state.copy()
+        metadata = local_version()
+        return {
+            **progress,
+            "version": major_version(metadata),
+            "estimated": metadata.get("estimated", False),
+        }
+
+    @app.post("/api/yang/update", status_code=202)
+    def start_update(request: Request, background_tasks: BackgroundTasks):
+        _authorize_update(request)
+        if not update_lock.acquire(blocking=False):
+            raise HTTPException(409, "已有模型更新任务正在运行")
+        state.update(status="running", message="正在检查版本…")
+        background_tasks.add_task(run_update)
+        return state.copy()
 
     @app.get("/api/boards", response_model=BoardsResponse)
     def get_boards() -> BoardsResponse:

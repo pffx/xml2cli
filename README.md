@@ -48,6 +48,34 @@ NETCONF ports follow chassis layout: **831** IHUB, **832** NT, **833–848** LT 
 
 Legacy profile names still map: `831-ihub` → `IHUB-LMNT-A`, `832-nt` → `NT-LMNT-A`, `833-LT-1` → `LWLT-C` (port 833).
 
+## Updating YANG models
+
+The header shows the installed four-digit release (`2609` for `ls2609.421913`).
+Opening the page only reads local metadata. The bundled version is an estimate
+based on the archived Nokia directory listing; the first update verifies it
+against the downloaded trees. Modified local trees show `未知` if their hashes
+no longer match the manifest.
+
+Click **更新模型** on the server's localhost web UI. By default, only loopback
+clients can start updates. For remote access, set `XML2CLI_YANG_UPDATE_TOKEN`
+in the service environment and restart the service. The dialog then requires
+that token for all updates. Use HTTPS or an SSH tunnel for remote access;
+don't expose a loopback-only instance through an unauthenticated proxy.
+
+The **server** needs access to the trusted Nokia overview URL configured in
+`yang_model/yang_model_link.txt` and its `yang_trees/` directory. Prefer HTTPS
+when available. The updater compares complete builds, including changes within
+one major release, and uses ETags when provided. It checks all registered trees
+and builds both schema variants before switching. A failed update leaves the
+previous models active. No manual rebuild or service restart is needed.
+
+The bundled files remain intact. `.yang-releases/current` identifies the active
+snapshot containing `yang_model/version.json`, the trees and `yang_schema/`.
+The CLI and web service both use this snapshot. The last snapshot is retained;
+its ID is recorded as `previous` in the active manifest (`null` for the bundled
+version). To revert, stop the service, replace the contents of `current` with
+the previous ID or move `current` aside for the bundled version, then start it.
+
 ## Lightspan eCLI queries
 
 In **CLI → XML**, enter one `show` per line and click **转换**. Conversion is offline.

@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, replace
 from pathlib import Path
+import re
 
 FAMILY_IHUB = "IHUB"
 FAMILY_NT = "NT"
@@ -11,6 +14,32 @@ FAMILY_LT = "LT"
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 YANG_MODEL_ROOT = PROJECT_ROOT / "yang_model"
+RELEASES = PROJECT_ROOT / ".yang-releases"
+_root: ContextVar[Path | None] = ContextVar("yang_root", default=None)
+
+
+def active_root() -> Path:
+    """One atomic pointer selects both trees and compiled schemas."""
+    pinned = _root.get()
+    if pinned is not None:
+        return pinned
+    try:
+        release = (RELEASES / "current").read_text(encoding="ascii").strip()
+    except FileNotFoundError:
+        return PROJECT_ROOT
+    if not re.fullmatch(r"[0-9a-f]{32}", release):
+        raise ValueError("无效的 YANG 模型目录")
+    return RELEASES / release
+
+
+@contextmanager
+def use_root(root: Path):
+    """Pin a request or an isolated build to a single model snapshot."""
+    token = _root.set(root)
+    try:
+        yield
+    finally:
+        _root.reset(token)
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,13 +97,25 @@ _BOARDS: tuple[BoardInfo, ...] = (
 _BOARD_INDEX = {board.board_id: board for board in _BOARDS}
 
 
+def _at_root(board: BoardInfo, root: Path) -> BoardInfo:
+    if root == PROJECT_ROOT:
+        return board
+    return replace(
+        board,
+        tree_path=root / board.tree_path.relative_to(PROJECT_ROOT),
+        tree_all_path=root / board.tree_all_path.relative_to(PROJECT_ROOT)
+        if board.tree_all_path else None,
+    )
+
+
 def list_boards() -> list[BoardInfo]:
-    return list(_BOARDS)
+    root = active_root()
+    return [_at_root(board, root) for board in _BOARDS]
 
 
 def get_board(board_id: str) -> BoardInfo:
     try:
-        return _BOARD_INDEX[board_id]
+        return _at_root(_BOARD_INDEX[board_id], active_root())
     except KeyError as exc:
         known = ", ".join(board.board_id for board in _BOARDS)
         raise KeyError(f"Unknown board_id {board_id!r}; known boards: {known}") from exc
