@@ -19,6 +19,7 @@ from xml2cli.yang.schema_store import load_schema
 def releases(tmp_path, monkeypatch):
     monkeypatch.setattr(registry, "RELEASES", tmp_path / "releases")
     monkeypatch.delenv("XML2CLI_YANG_UPDATE_TOKEN", raising=False)
+    monkeypatch.delenv("XML2CLI_YANG_ALLOW_NO_TOKEN", raising=False)
     return registry.RELEASES
 
 
@@ -70,6 +71,27 @@ def test_update_permissions(releases, monkeypatch):
     headers = {"X-Yang-Update": "1", "Authorization": "Bearer invalid"}
     assert client.post("/api/yang/update", headers=headers).status_code == 403
     assert not releases.exists()
+
+
+def test_tokenless_updates_and_board_management(releases, monkeypatch):
+    monkeypatch.setenv("XML2CLI_YANG_ALLOW_NO_TOKEN", "1")
+    calls = []
+
+    def fake_update(progress, boards, revision):
+        calls.append((boards, revision))
+        return "ok"
+
+    monkeypatch.setattr("xml2cli.api.update_models", fake_update)
+    client = TestClient(create_app())
+    headers = {"X-Yang-Update": "1"}
+    selection = {"boards": ["IHUB-LANT-A", "NT-LANT-A", "LWLT-C"], "revision": "bundled"}
+    assert client.post("/api/yang/update").status_code == 403
+    assert client.put("/api/yang/boards", json=selection).status_code == 403
+    assert client.post("/api/yang/update", headers=headers).status_code == 202
+    assert client.put("/api/yang/boards", headers=headers, json=selection).status_code == 202
+    assert calls == [(None, None), (selection["boards"], "bundled")]
+    monkeypatch.setenv("XML2CLI_YANG_UPDATE_TOKEN", "test-admin")
+    assert client.post("/api/yang/update", headers=headers).status_code == 401
 
 
 def test_archived_nokia_format_and_offline_error(releases, monkeypatch):

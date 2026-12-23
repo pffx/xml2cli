@@ -107,7 +107,10 @@ def _authorize_update(request: Request) -> None:
         supplied = request.headers.get("Authorization", "")
         if not secrets.compare_digest(supplied.encode(), f"Bearer {token}".encode()):
             raise HTTPException(403 if supplied else 401, "请输入正确的模型更新令牌")
-    elif not request.client or request.client.host not in {"127.0.0.1", "::1"}:
+        return
+    if os.getenv("XML2CLI_YANG_ALLOW_NO_TOKEN") == "1":
+        return
+    if not request.client or request.client.host not in {"127.0.0.1", "::1"}:
         raise HTTPException(403, "仅限本机更新；远程更新请先在服务端配置 XML2CLI_YANG_UPDATE_TOKEN")
 
 

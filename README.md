@@ -82,6 +82,11 @@ in the service environment and restart the service. The dialog then requires
 that token for all updates. Use HTTPS or an SSH tunnel for remote access;
 don't expose a loopback-only instance through an unauthenticated proxy.
 
+For a private service, setting `XML2CLI_YANG_ALLOW_NO_TOKEN=1` and unsetting
+`XML2CLI_YANG_UPDATE_TOKEN` allows **anyone who can reach the service** to
+update models and change the shared board list. A configured token takes
+precedence. Restart the service after changing these settings.
+
 The **server** needs access to the trusted Nokia overview URL configured in
 `yang_model/yang_model_link.txt` and its `yang_trees/` directory. Prefer HTTPS
 when available. The updater compares complete builds, including changes within
