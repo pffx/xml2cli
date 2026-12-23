@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from xml2cli.board_registry import FAMILY_IHUB, FAMILY_LT, FAMILY_NT, get_board, list_boards
+from xml2cli.board_registry import FAMILY_IHUB, FAMILY_LT, FAMILY_NT, default_board, get_board, list_boards
 
 NETCONF_PORT_IHUB = 831
 NETCONF_PORT_NT = 832
@@ -65,15 +65,14 @@ def resolve_legacy_profile_name(name: str) -> str | None:
     """Map legacy folder names like 833-LT-1 or 834-LT-2 to board_id."""
     lowered = name.lower()
     static = {
-        "831-ihub": "IHUB-LMNT-A",
-        "832-nt": "NT-LMNT-A",
-        "833-lt-1": "LWLT-C",
-        "sr_os": "IHUB-LMNT-A",
-        "ietf_nt": "NT-LMNT-A",
-        "onu_lt": "LWLT-C",
+        "831-ihub": FAMILY_IHUB,
+        "832-nt": FAMILY_NT,
+        "sr_os": FAMILY_IHUB,
+        "ietf_nt": FAMILY_NT,
+        "onu_lt": FAMILY_LT,
     }
     if lowered in static:
-        return static[lowered]
+        return default_board(static[lowered])
 
     match = _LT_PROFILE_RE.match(name)
     if match is None:
@@ -88,7 +87,7 @@ def resolve_legacy_profile_name(name: str) -> str | None:
     board_id = get_board_by_lt_slot(slot)
     if board_id is not None:
         return board_id
-    return "LWLT-C"
+    return default_board(FAMILY_LT)
 
 
 __all__ = [

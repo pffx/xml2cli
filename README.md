@@ -2,7 +2,7 @@
 
 Bidirectional NETCONF XML ↔ CLI converter driven by official YANG tree models.
 
-## Board families
+## Bundled board families
 
 | Family | Boards | CLI style |
 |--------|--------|-----------|
@@ -11,6 +11,26 @@ Bidirectional NETCONF XML ↔ CLI converter driven by official YANG tree models.
 | **LT** | LLLT-A, LWLT-C, LGLT-D | LT roots + `onus onu <name> fromroot ...` |
 
 YANG models live in `yang_model/`. Compiled schemas in `yang_schema/` (build step below).
+`yang_model/boards.json` lists the bundled boards and is also the fallback for
+older snapshots without a board manifest.
+
+## Managing boards
+
+Open **板卡管理** in the header, search by model (for example `LGLT-E`), check
+models to add or uncheck them to remove, then click **保存并应用**. The list
+comes from Nokia's overview and tree directory. Only IHUB, NCY-SHELF (NT)
+and NCY-LT models are offered. Keep at least one model in each family.
+An LT model selects the schema; choose the actual chassis slot separately.
+
+Saving uses the same authorization as **更新模型** and affects all users.
+It syncs the selected set to the server's current build. NT and LT require
+standard and full trees; IHUB uses the standard tree for both modes. The
+selection, trees and compiled schemas switch together only after validation.
+The active list is stored in `.yang-releases/<release-id>/yang_model/boards.json`.
+Future model updates preserve it. No manual edits or restarts are needed.
+The submitting page refreshes its board selector; refresh other open tabs.
+If a preferred model is removed, automatic detection uses the first remaining
+model of that family. Select a specific board for model-specific commands.
 
 ## Install
 

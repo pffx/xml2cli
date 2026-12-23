@@ -11,6 +11,7 @@ from xml2cli.board_registry import (
     FAMILY_LT,
     FAMILY_NT,
     BoardInfo,
+    default_board,
     get_board,
     list_boards,
 )
@@ -43,12 +44,6 @@ _LT_ROOT_TOKENS = frozenset(
     }
 )
 
-_DEFAULT_BOARD_BY_FAMILY = {
-    FAMILY_IHUB: "IHUB-LMNT-A",
-    FAMILY_NT: "NT-LMNT-A",
-    FAMILY_LT: "LWLT-C",
-}
-
 _SPECIAL_CLI = {"commit", "discard", "oam-save"}
 
 
@@ -74,11 +69,11 @@ def load_board_schema(board_id: str, yang_tree: YangTreeMode = "standard") -> Bo
 def detect_board_from_xml(xml_content: str) -> Optional[str]:
     lowered = xml_content.lower()
     if "<commit" in lowered or "<discard-changes" in lowered:
-        return _DEFAULT_BOARD_BY_FAMILY[FAMILY_IHUB]
+        return default_board(FAMILY_IHUB)
     if "urn:nokia.com:sros:ns:yang:sr:conf" in xml_content or "<configure" in lowered:
-        return _DEFAULT_BOARD_BY_FAMILY[FAMILY_IHUB]
+        return default_board(FAMILY_IHUB)
     if "bbf-fiber-onu-emulated-mount" in xml_content or "<onus" in lowered:
-        return _DEFAULT_BOARD_BY_FAMILY[FAMILY_LT]
+        return default_board(FAMILY_LT)
     if (
         "bbf-qos-classifiers-mounted" in xml_content
         or "bbf-xpongemtcont" in xml_content
@@ -88,22 +83,22 @@ def detect_board_from_xml(xml_content: str) -> Optional[str]:
         or "<hardware" in lowered
         or "<interfaces" in lowered
     ):
-        return _DEFAULT_BOARD_BY_FAMILY[FAMILY_LT]
+        return default_board(FAMILY_LT)
     if (
         "urn:ietf:params:xml:ns:yang:ietf-system" in xml_content
         or "nokia-ietf-system-aug" in xml_content
     ):
-        return _DEFAULT_BOARD_BY_FAMILY[FAMILY_NT]
+        return default_board(FAMILY_NT)
     return None
 
 
 def _detect_show_board(lines: list[str], mode: YangTreeMode) -> str:
     # NT is the default Lightspan prompt. Try the entire path, since LT can
     # augment an otherwise identical NT path (e.g. interfaces-state).
-    fallback = _DEFAULT_BOARD_BY_FAMILY[FAMILY_NT]
+    fallback = default_board(FAMILY_NT)
     best = -1
     for family in (FAMILY_NT, FAMILY_LT, FAMILY_IHUB):
-        board = _DEFAULT_BOARD_BY_FAMILY[family]
+        board = default_board(family)
         tree = read_tree(board, mode)
         matches = 0
         for line in lines:
@@ -140,11 +135,11 @@ def detect_board_from_cli(
 def _detect_board_from_cli_line(line: str) -> Optional[str]:
     token = line.split()[0] if line.split() else ""
     if token in {"configure", "commit", "discard", "oam-save"}:
-        return _DEFAULT_BOARD_BY_FAMILY[FAMILY_IHUB]
+        return default_board(FAMILY_IHUB)
     if token == "onus" or token in _LT_ROOT_TOKENS:
-        return _DEFAULT_BOARD_BY_FAMILY[FAMILY_LT]
+        return default_board(FAMILY_LT)
     if token in {"system", "nokia-debug"}:
-        return _DEFAULT_BOARD_BY_FAMILY[FAMILY_NT]
+        return default_board(FAMILY_NT)
     return None
 
 

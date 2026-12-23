@@ -25,22 +25,17 @@ document.addEventListener("DOMContentLoaded", () => {
   let currentMode = "xml2cli";
   let queryOutput = false;
   let lastDetectedBoard = null;
-  const boardMeta = {};
+  let boardMeta = {};
+  let modelGeneration = 0;
 
   const CLI_SSH_PORT = 22;
   const NETCONF_PORT_IHUB = 831;
   const NETCONF_PORT_NT = 832;
   const NETCONF_PORT_LT_BASE = 833;
 
-  const LT_SLOT_BOARD_IDS = {
-    1: "LWLT-C",
-    2: "LLLT-A",
-    3: "LGLT-D",
-  };
-
   const DEPLOY_SLOTS = [
-    { id: "ihub", label: "IHUB", port: NETCONF_PORT_IHUB, boardId: "IHUB-LMNT-A" },
-    { id: "nt", label: "NT", port: NETCONF_PORT_NT, boardId: "NT-LMNT-A" },
+    { id: "ihub", label: "IHUB", port: NETCONF_PORT_IHUB },
+    { id: "nt", label: "NT", port: NETCONF_PORT_NT },
   ];
 
   for (let slot = 1; slot <= 16; slot += 1) {
@@ -48,7 +43,6 @@ document.addEventListener("DOMContentLoaded", () => {
       id: `lt-${slot}`,
       label: `LT${slot}`,
       port: NETCONF_PORT_LT_BASE + slot - 1,
-      boardId: LT_SLOT_BOARD_IDS[slot] || "LWLT-C",
     });
   }
 
@@ -88,10 +82,6 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
-  function getSelectedConversionBoard() {
-    return boardSelect.value.trim() || lastDetectedBoard || null;
-  }
-
   function getDeploySlot() {
     const slotId = deployBoardSelect.value;
     return deploySlotById[slotId] || deploySlotById.ihub;
@@ -104,21 +94,12 @@ document.addEventListener("DOMContentLoaded", () => {
     return getDeploySlot().port;
   }
 
-  function getDeployBoardId() {
-    const conversionBoard = getSelectedConversionBoard();
-    if (conversionBoard) {
-      return conversionBoard;
-    }
-    return getDeploySlot().boardId;
-  }
-
   function getActiveInputBoard() {
     return boardSelect.value.trim() || lastDetectedBoard || null;
   }
 
   function boardFamily(boardId) {
-    const meta = boardMeta[boardId];
-    return meta?.family || null;
+    return boardMeta[boardId]?.family || null;
   }
 
   function deploySlotsForBoard(boardId) {
@@ -271,6 +252,9 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function populateBoardSelect(boards) {
+    const previous = boardSelect.value;
+    boardSelect.replaceChildren(boardSelect.options[0]);
+    boardMeta = Object.fromEntries(boards.map((board) => [board.id, board]));
     const grouped = {};
     for (const board of boards) {
       if (!grouped[board.family]) {
@@ -290,29 +274,26 @@ document.addEventListener("DOMContentLoaded", () => {
         const option = document.createElement("option");
         option.value = board.id;
         option.textContent = board.id;
-        boardMeta[board.id] = {
-          family: board.family,
-          lt_slot: board.lt_slot ?? null,
-          netconf_port: board.netconf_port ?? null,
-        };
         optgroup.appendChild(option);
       }
       boardSelect.appendChild(optgroup);
     }
+    boardSelect.value = boardMeta[previous] ? previous : "";
+    if (lastDetectedBoard && !boardMeta[lastDetectedBoard]) setBoardInfo(null);
   }
 
-  async function loadBoards() {
+  async function loadBoards(changed = false) {
+    const generation = modelGeneration;
     try {
-      const response = await fetch("/api/boards");
-      if (!response.ok) {
-        return;
-      }
+      const response = await fetch("/api/boards", { cache: "no-store" });
+      if (!response.ok) throw new Error();
       const data = await response.json();
+      if (generation !== modelGeneration) return;
       populateBoardSelect(data.boards || []);
       refreshDeployBoardSelect(getActiveInputBoard());
       updateBoardInfoPortHint();
     } catch {
-      // Board list is optional; auto-detect still works.
+      if (changed) showError("板卡列表刷新失败，请重新加载页面");
     }
   }
 
@@ -516,6 +497,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const mode = currentMode;
     const endpoint = mode === "xml2cli" ? "/api/xml2cli" : "/api/cli2xml";
     const board = boardSelect.value;
+    const generation = modelGeneration;
     const yangTree = yangTreeAll.checked ? "all" : "standard";
 
     try {
@@ -526,7 +508,7 @@ document.addEventListener("DOMContentLoaded", () => {
       });
 
       const data = await response.json();
-      if (mode !== currentMode || content !== inputText.value.trim() ||
+      if (generation !== modelGeneration || mode !== currentMode || content !== inputText.value.trim() ||
           board !== boardSelect.value || (yangTree === "all") !== yangTreeAll.checked) {
         return;
       }
@@ -615,7 +597,7 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
 
-    const board = getDeployBoardId();
+    const board = getActiveInputBoard();
     const transport = getDeployTransport();
     const contentFormat = getOutputContentFormat();
 
@@ -648,6 +630,14 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
+  document.addEventListener("yang-changed", () => {
+    modelGeneration += 1;
+    outputText.value = "";
+    queryOutput = false;
+    if (!deployBtn.disabled) deployBtn.textContent = "配置下发";
+    setBoardInfo(null);
+    loadBoards(true);
+  });
   refreshDeployBoardSelect(null);
   loadBoards();
   updateDeployBoardForMode();

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>xml2cli</title>
-  <link rel="stylesheet" href="/static/style.css?v=21" />
+  <link rel="stylesheet" href="/static/style.css?v=22" />
 </head>
 <body>
   <header class="header">
@@ -12,6 +12,15 @@
     <div class="yang-tools">
       <span id="yang-status" role="status" aria-live="polite"></span>
       <span class="yang-label">当前 YANG 版本：<strong id="yang-version">—</strong></span>
+      <button type="button" class="btn btn-secondary" id="board-manage" aria-haspopup="dialog" disabled>
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="7" rx="2" />
+          <rect x="3" y="13" width="18" height="7" rx="2" />
+          <path d="M7 7.5h2M7 16.5h2" />
+        </svg>
+        板卡管理
+      </button>
       <button type="button" class="btn btn-secondary" id="yang-update" disabled>
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
              stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -21,6 +30,22 @@
       </button>
     </div>
   </header>
+
+  <dialog id="board-dialog" aria-labelledby="board-title">
+    <div class="panel-header">
+      <h2 id="board-title">板卡管理</h2>
+      <span id="board-summary" role="status"></span>
+    </div>
+    <p>勾选添加，取消勾选移除。每类至少保留一个型号。保存后将同步最新模型，对所有用户生效。</p>
+    <input type="search" id="board-search" class="text-input" aria-label="搜索板卡型号"
+           placeholder="搜索板卡型号，如 LGLT-E、FANT-G" autofocus />
+    <div id="board-list"></div>
+    <p id="board-notice" role="status"></p>
+    <div class="actions">
+      <button type="button" class="btn btn-tab" id="board-close">取消</button>
+      <button type="button" class="btn btn-primary" id="board-save" disabled>保存并应用</button>
+    </div>
+  </dialog>
 
   <dialog id="yang-auth" aria-labelledby="yang-auth-label">
     <form method="dialog">
@@ -176,7 +201,7 @@
   </main>
 
   <script src="/static/results.js?v=1"></script>
-  <script src="/static/app.js?v=25"></script>
-  <script src="/static/yang.js?v=1"></script>
+  <script src="/static/app.js?v=26"></script>
+  <script src="/static/yang.js?v=2"></script>
 </body>
 </html>

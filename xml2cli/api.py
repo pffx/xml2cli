@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from xml2cli.board_registry import active_root, use_root
+from xml2cli.board_registry import active_root, get_board, use_root
 from xml2cli.conversion import (
     board_info_dict,
     convert_cli_to_xml,
@@ -28,7 +28,13 @@ from xml2cli.conversion import (
     list_boards,
 )
 from xml2cli.deploy import DeviceTarget, deploy_events, deploy_to_device
-from xml2cli.yang.update import local_version, major_version, update_models
+from xml2cli.yang.catalog import validate_selection
+from xml2cli.yang.update import board_catalog, local_version, major_version, revision, update_models
+
+
+class BoardSelection(BaseModel):
+    revision: str = Field(min_length=1, max_length=32)
+    boards: list[str] = Field(min_length=1, max_length=256)
 
 
 class ConvertRequest(BaseModel):
@@ -105,15 +111,27 @@ def _authorize_update(request: Request) -> None:
         raise HTTPException(403, "仅限本机更新；远程更新请先在服务端配置 XML2CLI_YANG_UPDATE_TOKEN")
 
 
+def _check_board(board_id: str | None) -> None:
+    if board_id:
+        try:
+            get_board(board_id)
+        except KeyError:
+            raise HTTPException(400, "板卡不存在或已移除，请刷新页面并重新选择") from None
+
+
 def create_app() -> FastAPI:
     app = FastAPI(title="xml2cli", version="0.2.0", dependencies=[Depends(_pin_models)])
     web_dir = Path(__file__).resolve().parent.parent / "web"
     update_lock = Lock()
     state = {"status": "idle", "message": ""}
 
-    def run_update():
+    def run_update(selection: BoardSelection | None):
         try:
-            message = update_models(lambda text: state.update(message=text))
+            message = update_models(
+                lambda text: state.update(message=text),
+                selection.boards if selection else None,
+                selection.revision if selection else None,
+            )
             state.update(status="success", message=message)
         except HTTPError as exc:
             state.update(status="error", message=f"模型服务器返回 HTTP {exc.code}，请检查内网连接")
@@ -131,21 +149,50 @@ def create_app() -> FastAPI:
     def yang_version(response: Response):
         response.headers["Cache-Control"] = "no-store"
         progress = state.copy()
-        metadata = local_version()
+        root = active_root()
+        with use_root(root):
+            metadata = local_version()
         return {
             **progress,
+            "revision": revision(root),
             "version": major_version(metadata),
             "estimated": metadata.get("estimated", False),
         }
 
-    @app.post("/api/yang/update", status_code=202)
-    def start_update(request: Request, background_tasks: BackgroundTasks):
-        _authorize_update(request)
+    @app.get("/api/yang/boards")
+    def discover_boards(response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        try:
+            return board_catalog()
+        except HTTPError as exc:
+            raise HTTPException(502, f"模型服务器返回 HTTP {exc.code}，请检查内网连接") from None
+        except (URLError, TimeoutError, ConnectionError):
+            raise HTTPException(502, "无法连接模型服务器，请检查服务端内网或 VPN") from None
+        except ValueError as exc:
+            raise HTTPException(502, str(exc)) from None
+
+    def enqueue(background_tasks: BackgroundTasks, selection: BoardSelection | None = None):
         if not update_lock.acquire(blocking=False):
             raise HTTPException(409, "已有模型更新任务正在运行")
         state.update(status="running", message="正在检查版本…")
-        background_tasks.add_task(run_update)
+        background_tasks.add_task(run_update, selection)
         return state.copy()
+
+    @app.post("/api/yang/update", status_code=202)
+    def start_update(request: Request, background_tasks: BackgroundTasks):
+        _authorize_update(request)
+        return enqueue(background_tasks)
+
+    @app.put("/api/yang/boards", status_code=202)
+    def save_boards(request: Request, selection: BoardSelection, background_tasks: BackgroundTasks):
+        _authorize_update(request)
+        if selection.revision != revision(active_root()):
+            raise HTTPException(409, "板卡清单已变化，请重新打开板卡管理")
+        try:
+            validate_selection(selection.boards)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+        return enqueue(background_tasks, selection)
 
     @app.get("/api/boards", response_model=BoardsResponse)
     def get_boards() -> BoardsResponse:
@@ -157,6 +204,7 @@ def create_app() -> FastAPI:
 
     @app.post("/api/xml2cli", response_model=Xml2CliResponse)
     def api_xml2cli(request: ConvertRequest) -> Xml2CliResponse:
+        _check_board(request.board)
         if request.board:
             board_id = request.board
         else:
@@ -184,6 +232,7 @@ def create_app() -> FastAPI:
 
     @app.post("/api/cli2xml", response_model=Cli2XmlResponse)
     def api_cli2xml(request: ConvertRequest) -> Cli2XmlResponse:
+        _check_board(request.board)
         if request.board:
             xml_output, errors = convert_cli_to_xml(
                 request.content,
@@ -199,6 +248,7 @@ def create_app() -> FastAPI:
 
     @app.post("/api/deploy", response_model=DeployResponse)
     def api_deploy(request: DeployRequest) -> DeployResponse:
+        _check_board(request.board)
         result = deploy_to_device(
             request.content,
             content_format=request.content_format,
@@ -214,6 +264,8 @@ def create_app() -> FastAPI:
 
     @app.post("/api/deploy/stream")
     def api_deploy_stream(request: DeployRequest) -> StreamingResponse:
+        _check_board(request.board)
+
         def events():
             for event in deploy_events(
                 request.content, content_format=request.content_format,

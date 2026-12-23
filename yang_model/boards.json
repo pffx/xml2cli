@@ -1,0 +1,17 @@
+[
+  {"family": "IHUB", "model": "LS-MF-IHUB-LANT-A"},
+  {"family": "IHUB", "model": "LS-MF-IHUB-LMNT-A"},
+  {"family": "IHUB", "model": "LS-MF-IHUB-LMNT-B"},
+  {"family": "IHUB", "model": "LS-MF-IHUB-LMNT-C"},
+  {"family": "IHUB", "model": "LS-MF-IHUB-LMNT-D"},
+  {"family": "NT", "model": "LS-MF-LANT-A"},
+  {"family": "NT", "model": "LS-MF-LBNT-A"},
+  {"family": "NT", "model": "LS-MF-LDNT-A"},
+  {"family": "NT", "model": "LS-MF-LMNT-A"},
+  {"family": "NT", "model": "LS-MF-LMNT-B"},
+  {"family": "NT", "model": "LS-MF-LMNT-C"},
+  {"family": "NT", "model": "LS-MF-LMNT-D"},
+  {"family": "LT", "model": "LS-MF-LLLT-A", "lt_slot": 2},
+  {"family": "LT", "model": "LS-MF-LWLT-C", "lt_slot": 1},
+  {"family": "LT", "model": "LS-MF-LGLT-D", "lt_slot": 3}
+]

@@ -1,12 +1,14 @@
-"""Static registry for board YANG tree files."""
+"""Board registry pinned to the same snapshot as its trees and schemas."""
 
 from __future__ import annotations
 
+import json
+import re
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
-import re
 
 FAMILY_IHUB = "IHUB"
 FAMILY_NT = "NT"
@@ -50,75 +52,75 @@ class BoardInfo:
     tree_all_path: Path | None = None
     lt_slot: int | None = None  # LT chassis slot 1–16 → NETCONF ports 833–848
 
-
-def _tree_paths(family: str, board_dir: str, tree_file: str) -> tuple[Path, Path | None]:
-    family_root = YANG_MODEL_ROOT / family / board_dir
-    tree_path = family_root / tree_file
-    if family == FAMILY_IHUB:
-        return tree_path, None
-    return tree_path, family_root / tree_file.replace("_yang_tree.txt", "_yang_tree_all.txt")
+    @property
+    def model(self) -> str:
+        return self.tree_path.name.removesuffix("_yang_tree.txt")
 
 
-def _board(
-    board_id: str,
-    family: str,
-    board_dir: str,
-    tree_file: str,
-    lt_slot: int | None = None,
-) -> BoardInfo:
-    tree_path, tree_all_path = _tree_paths(family, board_dir, tree_file)
-    return BoardInfo(
-        board_id=board_id,
-        family=family,
-        tree_path=tree_path,
-        tree_all_path=tree_all_path,
-        lt_slot=lt_slot,
-    )
+FAMILIES = (FAMILY_IHUB, FAMILY_NT, FAMILY_LT)
+_PREFERRED = {FAMILY_IHUB: "IHUB-LMNT-A", FAMILY_NT: "NT-LMNT-A", FAMILY_LT: "LWLT-C"}
+BOARD_ID = re.compile(r"[A-Z0-9]+(?:-[A-Z0-9]+)+")
+MODEL = re.compile(rf"LS-[A-Z0-9]+-({BOARD_ID.pattern})")
 
 
-_BOARDS: tuple[BoardInfo, ...] = (
-    _board("IHUB-LANT-A", FAMILY_IHUB, "LANT-A", "LS-MF-IHUB-LANT-A_yang_tree.txt"),
-    _board("IHUB-LMNT-A", FAMILY_IHUB, "LMNT-A", "LS-MF-IHUB-LMNT-A_yang_tree.txt"),
-    _board("IHUB-LMNT-B", FAMILY_IHUB, "LMNT-B", "LS-MF-IHUB-LMNT-B_yang_tree.txt"),
-    _board("IHUB-LMNT-C", FAMILY_IHUB, "LMNT-C", "LS-MF-IHUB-LMNT-C_yang_tree.txt"),
-    _board("IHUB-LMNT-D", FAMILY_IHUB, "LMNT-D", "LS-MF-IHUB-LMNT-D_yang_tree.txt"),
-    _board("NT-LANT-A", FAMILY_NT, "LANT-A", "LS-MF-LANT-A_yang_tree.txt"),
-    _board("NT-LBNT-A", FAMILY_NT, "LBNT-A", "LS-MF-LBNT-A_yang_tree.txt"),
-    _board("NT-LDNT-A", FAMILY_NT, "LDNT-A", "LS-MF-LDNT-A_yang_tree.txt"),
-    _board("NT-LMNT-A", FAMILY_NT, "LMNT-A", "LS-MF-LMNT-A_yang_tree.txt"),
-    _board("NT-LMNT-B", FAMILY_NT, "LMNT-B", "LS-MF-LMNT-B_yang_tree.txt"),
-    _board("NT-LMNT-C", FAMILY_NT, "LMNT-C", "LS-MF-LMNT-C_yang_tree.txt"),
-    _board("NT-LMNT-D", FAMILY_NT, "LMNT-D", "LS-MF-LMNT-D_yang_tree.txt"),
-    _board("LLLT-A", FAMILY_LT, "LLLT-A", "LS-MF-LLLT-A_yang_tree.txt", lt_slot=2),
-    _board("LWLT-C", FAMILY_LT, "LWLT-C", "LS-MF-LWLT-C_yang_tree.txt", lt_slot=1),
-    _board("LGLT-D", FAMILY_LT, "LGLT-D", "LS-MF-LGLT-D_yang_tree.txt", lt_slot=3),
-)
-
-_BOARD_INDEX = {board.board_id: board for board in _BOARDS}
+def make_board(root: Path, family: str, model: str, lt_slot: int | None = None) -> BoardInfo:
+    match = MODEL.fullmatch(model)
+    if not match or len(model) > 100 or family not in FAMILIES:
+        raise ValueError(f"无效板卡型号：{model}")
+    if (family == FAMILY_IHUB) != match[1].startswith("IHUB-"):
+        raise ValueError(f"板卡类型不匹配：{model}")
+    if lt_slot is not None and (family != FAMILY_LT or not 1 <= lt_slot <= 16):
+        raise ValueError(f"无效板卡槽位：{model}")
+    name = match[1].removeprefix("IHUB-")
+    board_id = name if family == FAMILY_LT else f"{family}-{name}"
+    folder = root / "yang_model" / family / name
+    full = None if family == FAMILY_IHUB else folder / f"{model}_yang_tree_all.txt"
+    return BoardInfo(board_id, family, folder / f"{model}_yang_tree.txt", full, lt_slot)
 
 
-def _at_root(board: BoardInfo, root: Path) -> BoardInfo:
-    if root == PROJECT_ROOT:
-        return board
-    return replace(
-        board,
-        tree_path=root / board.tree_path.relative_to(PROJECT_ROOT),
-        tree_all_path=root / board.tree_all_path.relative_to(PROJECT_ROOT)
-        if board.tree_all_path else None,
-    )
+@lru_cache(maxsize=8)
+def boards_at(root: Path) -> tuple[BoardInfo, ...]:
+    manifest = root / "yang_model/boards.json"
+    if not manifest.exists():  # Snapshots created before board management.
+        manifest = YANG_MODEL_ROOT / "boards.json"
+    entries = json.loads(manifest.read_text(encoding="utf-8"))
+    boards = tuple(make_board(root, **entry) for entry in entries)
+    if len({board.board_id for board in boards}) != len(boards):
+        raise ValueError("板卡清单包含重复型号")
+    if {board.family for board in boards} != set(FAMILIES):
+        raise ValueError("IHUB、NT、LT 每类至少保留一个型号")
+    return boards
+
+
+def write_boards(root: Path, boards: list[BoardInfo]) -> None:
+    entries: list[dict[str, str | int]] = []
+    for board in boards:
+        entry: dict[str, str | int] = {"family": board.family, "model": board.model}
+        if board.lt_slot is not None:
+            entry["lt_slot"] = board.lt_slot
+        entries.append(entry)
+    manifest = root / "yang_model/boards.json"
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    manifest.write_text(json.dumps(entries, indent=2) + "\n", encoding="utf-8")
+    boards_at.cache_clear()
 
 
 def list_boards() -> list[BoardInfo]:
-    root = active_root()
-    return [_at_root(board, root) for board in _BOARDS]
+    return list(boards_at(active_root()))
+
+
+def default_board(family: str) -> str:
+    ids = [board.board_id for board in boards_at(active_root()) if board.family == family]
+    return _PREFERRED[family] if _PREFERRED[family] in ids else ids[0]
 
 
 def get_board(board_id: str) -> BoardInfo:
-    try:
-        return _at_root(_BOARD_INDEX[board_id], active_root())
-    except KeyError as exc:
-        known = ", ".join(board.board_id for board in _BOARDS)
-        raise KeyError(f"Unknown board_id {board_id!r}; known boards: {known}") from exc
+    boards = boards_at(active_root())
+    for board in boards:
+        if board.board_id == board_id:
+            return board
+    known = ", ".join(board.board_id for board in boards)
+    raise KeyError(f"Unknown board_id {board_id!r}; known boards: {known}")
 
 
 __all__ = [
